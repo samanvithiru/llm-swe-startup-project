@@ -2,7 +2,7 @@
 
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, HTTPException, Response, UploadFile
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
 
@@ -13,6 +13,7 @@ from .gemini_request import (
     get_gemini_requirements as get_ai_requirements,
 )
 from .priority_repair import repair_with_requirements
+from .feedback import FeedbackConflict, FeedbackRecord, FeedbackRequest, save_feedback
 
 app = FastAPI(title="FormationRescue Alpha")
 
@@ -36,6 +37,16 @@ class AdvancedAIRepairRequest(BaseModel):
 @app.get("/")
 def home():
     return FileResponse(Path(__file__).with_name("index.html"))
+
+
+@app.post("/api/feedback", response_model=FeedbackRecord, status_code=201)
+def feedback_api(request: FeedbackRequest, response: Response):
+    try:
+        record, created = save_feedback(request)
+    except FeedbackConflict as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    response.status_code = 201 if created else 200
+    return record
 
 
 # The two manual preferences continue through the original endpoint.

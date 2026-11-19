@@ -19,3 +19,6 @@ __pycache__/
 
 # VS Code settings
 .vscode/
+
+# Local captain feedback database and SQLite transaction files
+/data/feedback.sqlite3*
