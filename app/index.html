@@ -122,6 +122,7 @@ const storageKey = 'formationrescue.reviews.v1';
 let routine, result = null, review = null, generation = 0, controller = null, loading = false;
 let requestContext = null;
 let candidates = [];
+const pendingFeedback = new Set();
 let pdfDraft = null, pdfURL = null, pdfName = "", pdfSelected = new Set();
 function validateRoutine(value, allowEmptyFormations=false) {
   if (!value || !value.stage || !Number.isFinite(value.stage.width) || !Number.isFinite(value.stage.height) || value.stage.width<=0 || value.stage.height<=0) throw Error('Stage width and height must be positive finite numbers.');
@@ -244,12 +245,31 @@ function showHistory() {
   catch {const li=document.createElement('li');li.textContent='Browser review storage is unavailable. You can still download your current review.';$('history').append(li);}
   if(!$('history').children.length){const li=document.createElement('li');li.textContent='No saved reviews yet.';$('history').append(li);}
 }
-function recordReview(decision) {
+async function recordReview(decision) {
   if(!result || (decision==='approved' && !result.valid)) return;
+  const selected=result, version=generation;
+  const feedbackKey=JSON.stringify([selected.request_id,selected.candidate_id]);
+  if(pendingFeedback.has(feedbackKey))return;
   const record={decision,reviewed_at:new Date().toISOString(),missing:$('missing').value,notes:$('review-note').value,original:routine,proposal:result,request:requestContext};
   try {const history=readHistory();history.push(record);localStorage.setItem(storageKey,JSON.stringify(history));review=record;$('review-status').textContent=`Repair ${decision}. Saved in this browser at ${new Date(record.reviewed_at).toLocaleString()}.`;}
   catch {review=record;$('review-status').textContent=`Repair ${decision}, but browser storage failed. Download the proposal and review to keep this decision.`;}
   showHistory();
+  if(!selected.request_id || !selected.candidate_id)return;
+  pendingFeedback.add(feedbackKey);
+  const payload={request_id:selected.request_id,candidate_id:selected.candidate_id,decision,reason:record.notes || null};
+  $('review-status').textContent='Saving feedback to the server…';
+  try {
+    await requestJSON('/api/feedback',payload);
+    if(version===generation && result===selected && review===record){
+      $('review-status').textContent=`Repair ${decision}. Feedback saved to the server.`;
+    }
+  }catch(error){
+    if(version===generation && result===selected && review===record){
+      $('review-status').textContent=`Server feedback save failed: ${error.message} You can retry the decision.`;
+    }
+  }finally{
+    pendingFeedback.delete(feedbackKey);
+  }
 }
 function download(name,value) {
   const url=URL.createObjectURL(new Blob([JSON.stringify(value,null,2)],{type:'application/json'}));
@@ -374,6 +394,24 @@ async function generateRepair(useAI=false) {
       },signal);
       if(version!==generation)return;
     }
+    let suggestions=null;
+    if(Array.isArray(data.candidates)){
+      if(typeof data.request_id!=='string' || !data.request_id.trim() || !data.candidates.length)throw Error('Suggestions need a request ID and candidates.');
+      const ids=new Set();
+      suggestions=data.candidates.map(option=>{
+        if(!option || typeof option.candidate_id!=='string' || !option.candidate_id.trim() || ids.has(option.candidate_id))throw Error('Suggestions need unique candidate IDs.');
+        ids.add(option.candidate_id);
+        checkRepairedRoutine(option.routine);
+        const errors=geometryErrors(option.routine);
+        if(errors.length)throw Error(errors.join(' '));
+        if(option.valid===false || (Array.isArray(option.errors) && option.errors.length))throw Error('Suggestion failed validation.');
+        const metrics=movementMetrics(option.routine);
+        const max=data.requirements?.constraints?.max_dancers_moved;
+        if(max!==undefined && metrics.changed_assignments>max)throw Error('The AI repair violates the requested maximum dancer changes.');
+        return {...option,...metrics,request_id:data.request_id,valid:true,errors:[],candidate_label:option.candidate_label||option.label||option.candidate_id};
+      });
+      data={...data,...suggestions[0],alternatives:[]};
+    }
     if(typeof data.valid!=='boolean' || !Array.isArray(data.errors) || (data.valid && data.errors.length)){
       throw Error('The server returned an unexpected repair response.');
     }
@@ -391,7 +429,7 @@ async function generateRepair(useAI=false) {
       instruction:useAI?instruction:null,
       requirements:useAI?data.requirements:null
     };
-    candidates=[{
+    candidates=suggestions || [{
       ...data,...movementMetrics(data.routine),
       candidate_label:data.candidate_label||'Primary repair'
     }];
