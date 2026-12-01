@@ -7,6 +7,7 @@ based on the captain's priorities.
 from copy import deepcopy
 from math import hypot, isfinite
 from statistics import median
+from itertools import combinations
 
 from app.ai_requirements import validate_ai_requirements
 
@@ -52,6 +53,77 @@ def _has_correct_roster(source, missing, proposed):
                 return False
 
     return True
+
+
+def _formation_quality(source, proposed):
+    """Measure how well a repair preserves the original formation."""
+
+    shape_distortion = 0.0
+    spacing_error = 0.0
+
+    for before, after in zip(
+        source["formations"],
+        proposed["formations"]
+    ):
+        original = {
+            p["id"]: p for p in before["dancers"]
+        }
+
+        dancers = after["dancers"]
+
+        # Compare distances between surviving dancers
+        for a, b in combinations(dancers, 2):
+
+            old_a = original[a["id"]]
+            old_b = original[b["id"]]
+
+            old_distance = hypot(
+                old_a["x"] - old_b["x"],
+                old_a["y"] - old_b["y"]
+            )
+
+            new_distance = hypot(
+                a["x"] - b["x"],
+                a["y"] - b["y"]
+            )
+
+            if old_distance > MOVEMENT_EPSILON:
+                shape_distortion += (
+                    abs(new_distance - old_distance)
+                    / old_distance
+                )
+
+        # Measure spacing consistency in horizontal rows
+        rows = {}
+
+        for p in dancers:
+            rows.setdefault(
+                round(p["y"], 2), []
+            ).append(p["x"])
+
+        for xs in rows.values():
+
+            if len(xs) < 3:
+                continue
+
+            xs = sorted(xs)
+
+            gaps = [
+                b - a
+                for a, b in zip(xs, xs[1:])
+            ]
+
+            average = sum(gaps) / len(gaps)
+
+            spacing_error += sum(
+                abs(gap - average)
+                for gap in gaps
+            ) / len(gaps)
+
+    return {
+        "shape_distortion": round(shape_distortion, 8),
+        "spacing_error": round(spacing_error, 8)
+    }
 
 
 def _metrics(source, option):
@@ -198,6 +270,14 @@ def rank_candidates(source, missing, candidates, requirements):
 
         scores = _metrics(source, option)
 
+        # Calculate formation quality metrics
+        quality = _formation_quality(
+            source,
+            option["routine"]
+        )
+
+        scores.update(quality)
+
         # Enforce the captain's movement constraint
         if (
             max_moved is not None
@@ -212,8 +292,11 @@ def rank_candidates(source, missing, candidates, requirements):
             "moved_dancers": scores["minimize_dancers_moved"],
             "total_displacement": scores["minimize_total_distance"],
             "center_displacement": scores["preserve_center"],
+            "shape_distortion": scores["shape_distortion"],
+            "spacing_error": scores["spacing_error"],
         }
 
+        # Preserve the captain's requested priority order
         key = tuple(scores[p] for p in priority_order)
 
         ranked.append((key, clean_option))
@@ -330,7 +413,7 @@ def _center_affected_horizontal_rows(source, missing, center_choice):
 
 
 def _generate_candidates(source, missing):
-    """Generate different possible repairs for the missing dancer."""
+    """Generate possible repairs using the existing geometric engine."""
 
     from app.repair import repair
 
@@ -354,6 +437,18 @@ def _generate_candidates(source, missing):
                 "routine": old_result["routine"]
             })
 
+            # Include alternatives from the manual repair engine
+            for alternative in old_result.get("alternatives", []):
+
+                if "routine" in alternative:
+                    items.append({
+                        "label": alternative.get(
+                            "label",
+                            "Alternative geometric repair"
+                        ),
+                        "routine": alternative["routine"]
+                    })
+
     # Generate additional centered formations
     for center_choice in ("stage", "original"):
         variant = _center_affected_horizontal_rows(
@@ -371,6 +466,7 @@ def _generate_candidates(source, missing):
     unique = []
 
     for option in items:
+
         # Sort dancers by ID and round coordinates to avoid
         # duplicates caused by ordering or floating-point differences
         coords = tuple(
