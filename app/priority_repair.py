@@ -366,16 +366,22 @@ def _generate_candidates(source, missing):
                 "routine": variant
             })
 
-    # Remove duplicate layouts
+    # Remove duplicate layouts regardless of dancer ordering
     fingerprints = set()
     unique = []
 
     for option in items:
+        # Sort dancers by ID and round coordinates to avoid
+        # duplicates caused by ordering or floating-point differences
         coords = tuple(
-            tuple(
-                (p["id"], p["x"], p["y"])
+            tuple(sorted(
+                (
+                    p["id"],
+                    round(p["x"], 5),
+                    round(p["y"], 5)
+                )
                 for p in f["dancers"]
-            )
+            ))
             for f in option["routine"]["formations"]
         )
 
