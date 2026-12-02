@@ -470,8 +470,8 @@
 
       <div class="table-wrap">
         <table>
-          <caption>
-            Extracted dancer positions (feet, measured from the top-left stage corner)
+          <caption id="pdf-coordinate-caption">
+            Extracted dancer positions in quarter-grid coordinates
           </caption>
 
           <thead>
@@ -1075,6 +1075,40 @@ function drawGrid(svg, stage, scale, formationGrid) {
 
 // Draw dancers and movement paths
 
+function positionCoordinates(person, stage, formation) {
+  const grid = formation?.grid === undefined
+    ? stage.grid
+    : formation.grid;
+
+  const coordinates = ['x', 'y'].map(axis => {
+    const positions = grid?.[axis];
+    const labels = grid?.[axis + '_labels'];
+    let value = person[axis];
+
+    if (
+      Array.isArray(positions) && Array.isArray(labels) &&
+      positions.length >= 2 && labels.length === positions.length &&
+      [positions[0], positions.at(-1), labels[0], labels.at(-1)].every(Number.isFinite) &&
+      positions.at(-1) !== positions[0] && labels.at(-1) !== labels[0]
+    ) {
+      value = labels[0] + (value - positions[0]) *
+        (labels.at(-1) - labels[0]) /
+        (positions.at(-1) - positions[0]);
+    }
+
+    const rounded = Math.sign(value) *
+      Math.floor(Math.abs(value) * 4 + 0.5 + 1e-8) / 4;
+    return Number(rounded.toFixed(2)) || 0;
+  });
+
+  return coordinates;
+}
+
+function positionText(person, stage, formation) {
+  const coordinates = positionCoordinates(person, stage, formation);
+  return `(${coordinates[0]}, ${coordinates[1]})`;
+}
+
 function draw(
   id,
   formation,
@@ -1212,7 +1246,7 @@ function draw(
 
     g.append(
       svgNode('title', {},
-        `${p.id}: (${p.x}, ${p.y})` +
+        `${p.id}: ${positionText(p, stage, original || formation)}` +
         `${absent ? ' — unavailable' : moved ? ' — moved' : ''}`
       )
     );
@@ -1309,37 +1343,20 @@ function renderCandidateComparison() {
 
     // Show the highest-ranked AI option as recommended
 
-    const badge = document.createElement('span');
-
-    badge.className = 'candidate-badge';
-
-    badge.textContent =
-      index === 0 && requestContext?.requirements
-        ? 'Recommended'
-        : `Option ${index + 1}`;
-
-    card.append(badge);
+    if (index === 0 && requestContext?.requirements) {
+      const badge = document.createElement('span');
+      badge.className = 'candidate-badge';
+      badge.textContent = 'Recommended';
+      card.append(badge);
+    }
 
     // Candidate title
 
     const title = document.createElement('h3');
 
-    title.textContent = `Repair option ${index + 1}`;
+    title.textContent = `Option ${index + 1}`;
 
     card.append(title);
-
-    // Candidate description
-
-    const description = document.createElement('p');
-
-    description.className = 'candidate-label';
-
-    description.textContent =
-      candidate.candidate_label ||
-      candidate.label ||
-      `Repair option ${index + 1}`;
-
-    card.append(description);
 
     // Formation preview
 
@@ -1531,7 +1548,7 @@ function refresh() {
     : 'Generate a repair to see proposed positions.';
 
   $('summary').textContent = result
-    ? `${result.candidate_label || 'Primary repair'} · ` +
+    ? `Option ${Number($('layout').value) + 1} · ` +
       `${result.changed_assignments ?? '—'} moved positions across the routine · ` +
       `total displacement: ${result.total_displacement ?? '—'} stage units`
     : 'No repair generated yet.';
@@ -1557,8 +1574,8 @@ function refresh() {
 
       [
         p.id,
-        `(${p.x}, ${p.y})`,
-        after ? `(${after.x}, ${after.y})` : 'Removed',
+        positionText(p, routine.stage, original),
+        after ? positionText(after, routine.stage, original) : 'Removed',
         after ? distance(p, after).toFixed(3) : '—'
       ].forEach(value => {
 
@@ -1853,19 +1870,27 @@ function refreshPDFPreview() {
 
   $('pdf-dancers').replaceChildren();
 
+  const coordinateGrid = formation.grid === undefined
+    ? pdfDraft.routine.stage.grid
+    : formation.grid;
+  const hasAxisLabels = ['x', 'y'].every(axis =>
+    Array.isArray(coordinateGrid?.[axis + '_labels']) &&
+    coordinateGrid[axis + '_labels'].length >= 2
+  );
+  $('pdf-coordinate-caption').textContent = hasAxisLabels
+    ? 'Extracted dancer positions in PDF grid coordinates, rounded to the nearest 0.25'
+    : 'Extracted dancer positions in stage units, rounded to the nearest 0.25';
+
   for (const dancer of formation.dancers) {
 
     const row = document.createElement('tr');
 
-    for (const value of [
-      dancer.id,
-      dancer.x,
-      dancer.y
-    ]) {
+    const coordinates = positionCoordinates(dancer, pdfDraft.routine.stage, formation);
+    for (const value of [dancer.id, ...coordinates]) {
 
       const cell = document.createElement('td');
 
-      cell.textContent = value;
+      cell.textContent = String(value);
 
       row.append(cell);
 
@@ -2275,7 +2300,7 @@ $('layout').onchange = () => {
     'Layout changed. No review recorded for this selection.';
 
   status(
-    `${result.candidate_label}: ` +
+    `Option ${Number($('layout').value) + 1}: ` +
     `${result.valid ? 'Geometry checks passed.' : 'Proposal failed validation.'}` +
     `${result.note ? '\n' + result.note : ''}`,
     !result.valid
@@ -2654,7 +2679,7 @@ async function generateRepair(useAI = false) {
     $('layout').replaceChildren(
       ...candidates.map(
         (candidate, i) =>
-          new Option(candidate.candidate_label, i)
+          new Option(`Option ${i + 1}`, i)
       )
     );
 

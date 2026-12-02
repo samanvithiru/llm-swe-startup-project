@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const {
   page,
   draft,
+  upload,
   confirm,
   descendants
 } = require('./helpers/page.cjs');
@@ -58,6 +59,38 @@ function tooltip(p, dancer) {
   assert.ok(title, `Missing tooltip for ${dancer}`);
   return title.textContent;
 }
+
+test('PDF extraction table displays signed grid quarters and keeps imported positions exact', async () => {
+  const p = displayPage();
+  const data = input();
+  const original = structuredClone(data.routine);
+  data.routine.formations[1].grid = {
+    ...data.routine.stage.grid,
+    y: [0, 28 / 3, 56 / 3, 28],
+    y_labels: [3, 2, 1, 0]
+  };
+  original.formations[1].grid = structuredClone(data.routine.formations[1].grid);
+  await upload(p, data);
+
+  const cells = () => p.el('pdf-dancers').children.map(
+    row => row.children.map(cell => cell.textContent)
+  );
+  assert.deepEqual(cells(), [
+    ['Rhea', '-2.25', '2.75'],
+    ['Samanvi', '0', '2'],
+    ['Arun', '1.75', '1.75']
+  ]);
+
+  p.el('pdf-formation').value = '1';
+  p.el('pdf-formation').onchange();
+  assert.deepEqual(cells()[0], ['Rhea', '-2.25', '2']);
+  assert.match(p.el('pdf-coordinate-caption').textContent, /grid|quarter/i);
+
+  p.el('pdf-confirm').onclick();
+  p.el('export-source').onclick();
+  const exported = JSON.parse(await [...p.blobs.values()].at(-1).text());
+  assert.deepEqual(exported, original);
+});
 
 for (const [rows, expected] of [
   [4, ['(-2.25, 2.75)', '(0, 2)', '(1.75, 1.75)']],
