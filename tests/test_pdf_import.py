@@ -12,13 +12,15 @@ from app.server import app
 
 
 def sway_pdf(*, ghost=False, offstage=False, wrong_count=False, missing_name=False,
-             scale=1, second_roster=False, overlapping=False):
+             scale=1, second_roster=False, overlapping=False, formation_names=None):
     """Generate the observed export structure without storing a user's routine."""
     doc = pymupdf.open()
     for index in range(2):
         page = doc.new_page(width=800*scale, height=600*scale)
         page.insert_text((30*scale, 30*scale), 'Practice', fontsize=14*scale)
-        page.insert_text((30*scale, 55*scale), f'F{index+1}', fontsize=11*scale)
+        name = formation_names[index] if formation_names is not None else f'F{index+1}'
+        if name:
+            page.insert_text((30*scale, 55*scale), name, fontsize=11*scale)
         page.insert_text((30*scale, 80*scale), f"38' x 28' stage  |  {3 if wrong_count else 2} performers  |  2.5s hold", fontsize=9*scale)
         rect = pymupdf.Rect(200*scale, 170*scale, 580*scale, 450*scale)
         page.draw_rect(rect, color=(.4,.6,1))
@@ -49,6 +51,37 @@ def test_page_scale_does_not_change_coordinates():
     normal=import_sway_pdf(sway_pdf())
     scaled=import_sway_pdf(sway_pdf(scale=1.4))
     assert normal['routine']==scaled['routine']
+
+
+@pytest.mark.parametrize('names', [
+    ['F1 copy', 'move to circle'],
+    ['Opening: V / chorus (left)', 'Finale - 8 counts!'],
+    ['123', '123'],
+])
+@pytest.mark.parametrize('scale', [1, 1.4])
+def test_custom_formation_names_are_preserved_without_changing_dancers(names, scale):
+    baseline = import_sway_pdf(sway_pdf(scale=scale))
+    result = import_sway_pdf(sway_pdf(formation_names=names, scale=scale))
+    assert [f['name'] for f in result['routine']['formations']] == names
+    assert [p['name'] for p in result['pages']] == names
+    for original, custom in zip(baseline['routine']['formations'], result['routine']['formations']):
+        assert custom['dancers'] == original['dancers']
+        assert custom['source_page'] == original['source_page']
+    assert all(p['importable'] for p in result['pages'])
+
+
+def test_formation_name_uses_header_position_instead_of_unrelated_f_number():
+    with pymupdf.open(stream=sway_pdf(formation_names=['Opening', 'Finale']), filetype='pdf') as doc:
+        for page in doc:
+            page.insert_text((650, 30), 'F99', fontsize=9)
+        content = doc.tobytes()
+    result = import_sway_pdf(content)
+    assert [f['name'] for f in result['routine']['formations']] == ['Opening', 'Finale']
+
+
+def test_missing_formation_name_is_not_replaced_with_the_routine_title():
+    with pytest.raises(PDFImportError, match='formation label'):
+        import_sway_pdf(sway_pdf(formation_names=['', 'Finale']))
 
 
 def test_offstage_positions_are_preserved_and_reported_not_clipped():

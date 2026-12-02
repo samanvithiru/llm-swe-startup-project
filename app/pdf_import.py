@@ -70,13 +70,24 @@ def _stage_grid(lines, boundary, width, height):
 def _parse_page(page, page_number):
     lines = _lines(page)
     text = "\n".join(line for line, _ in lines)
-    header = re.search(
+    header_pattern = re.compile(
         r"([\d.]+)\s*['′]\s*[x×]\s*([\d.]+)\s*['′]\s*stage\s*\|\s*(\d+)\s*performers",
-        text, re.IGNORECASE,
+        re.IGNORECASE,
     )
-    label = next((line for line, _ in lines if re.fullmatch(r"F\d+", line)), None)
-    if not header or not label:
+    header_line = next(((line, box) for line, box in lines if header_pattern.search(line)), None)
+    if header_line is None:
         raise PDFImportError(f"Page {page_number}: expected a Sway formation label and stage/performer header. Scanned images and other PDF layouts are not supported.")
+    header_text, header_box = header_line
+    header = header_pattern.search(header_text)
+    # Sway places the formation name immediately above the stage description,
+    # aligned to its left edge. Use this position to support custom names and
+    # avoid mistaking the routine title or song title for the formation name.
+    labels = [(line, box) for line, box in lines
+              if line and 0 <= header_box.y0 - box.y1 <= header_box.height * 2.5
+              and abs(box.x0 - header_box.x0) <= header_box.height]
+    if not labels:
+        raise PDFImportError(f"Page {page_number}: missing formation label above the stage/performer header.")
+    label = max(labels, key=lambda item: item[1].y1)[0]
     width, height = float(header[1]), float(header[2])
     expected = int(header[3])
     if not all(math.isfinite(v) and v > 0 for v in (width, height)) or not 1 <= expected <= 100:
