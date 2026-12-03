@@ -3,6 +3,7 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const vm = require('node:vm');
+const {executePageScript} = require('./helpers/page.cjs');
 class Element {
   constructor(){this.children=[];this.value='';this.disabled=false;this.textContent='';this.classList={toggle(){}};}
   append(...items){this.children.push(...items);}
@@ -14,9 +15,9 @@ function page() {
   const elements=new Map(),storage=new Map();
   const context={document:{getElementById(id){if(!elements.has(id))elements.set(id,new Element());return elements.get(id);},createElement:()=>new Element(),createElementNS:()=>new Element(),body:new Element()},Option:class{constructor(text,value){this.textContent=text;this.value=value;}},localStorage:{getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,value)},AbortController,console,setTimeout,Blob,URL,FormData};
   vm.createContext(context);
-  const script=readFileSync('app/index.html','utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+  const html=readFileSync('app/index.html','utf8');
   context.document.getElementById('preference').value='minimize_changes';
-  vm.runInContext(script,context);
+  executePageScript(html,context);
   return {context,el:id=>context.document.getElementById(id),run:code=>vm.runInContext(code,context),storage};
 }
 const source={stage:{width:10,height:6},formations:[{name:'Opening',dancers:[{id:'A',x:2,y:2},{id:'B',x:5,y:2}]}]};

@@ -33,7 +33,6 @@ def _generate(prompt, client):
             if exc.code not in (500, 502, 503, 504) or attempt == 2:
                 raise
             time.sleep(2 ** attempt)
-    raise RuntimeError("Gemini did not return a response.")
 
 
 def get_gemini_preference(instruction: str, client=None) -> dict:

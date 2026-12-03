@@ -2,6 +2,9 @@
 // browser; removed controls cannot be silently invented by this harness.
 const fs = require('node:fs');
 const vm = require('node:vm');
+const {createHash} = require('node:crypto');
+const {tmpdir} = require('node:os');
+const {join} = require('node:path');
 class Element {
   constructor(tag='div') {
     this.tagName=tag.toLowerCase();this.children=[];this.attributes={};this.value='';
@@ -35,14 +38,30 @@ function page() {
     node.value=node.children[0]?.value??'';
   }
   const storage=new Map(),blobs=new Map();let serial=0;
-  const context={document:{getElementById:id=>elements.get(id)??null,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),body:new Element('body')},
+  function getElementById(id) {
+    const existing = elements.get(id);
+    if (existing) return existing;
+    return descendants(elements.get('candidate-grid')).find(
+      node => node.getAttribute('id') === id
+    ) ?? null;
+  }
+  const context={document:{getElementById,createElement:tag=>new Element(tag),createElementNS:(_,tag)=>new Element(tag),body:new Element('body')},
     Option:class extends Element{constructor(text,value){super('option');this.textContent=text;this.value=String(value);}},
     localStorage:{getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)},
     URL:{createObjectURL:blob=>{const url=`blob:test-${++serial}`;blobs.set(url,blob);return url;},revokeObjectURL:()=>{}},
     AbortController,Blob,FormData,setTimeout:()=>0,console};
   vm.createContext(context);
-  vm.runInContext(html.match(/<script>([\s\S]*?)<\/script>/)[1],context,{filename:'app/index.inline.js'});
+  executePageScript(html, context);
   return {html,markup,context,elements,storage,blobs,el:id=>elements.get(id)};
+}
+function executePageScript(html, context) {
+  // Give V8 the exact JavaScript source, rather than mapping its offsets onto
+  // the HTML markup. A content-based path merges coverage across test workers.
+  const script = html.match(/<script>([\s\S]*?)<\/script>/)[1];
+  const hash = createHash('sha256').update(script).digest('hex').slice(0, 16);
+  const scriptPath = join(tmpdir(), `formationrescue-inline-${hash}.js`);
+  fs.writeFileSync(scriptPath, script);
+  vm.runInContext(script, context, {filename: scriptPath});
 }
 function descendants(node){return (node?.children??[]).flatMap(child=>[child,...descendants(child)]);}
 function draft({rows=4,names=['Rhea','Samanvi','Arun']}={}){
@@ -59,4 +78,4 @@ async function upload(p,data=draft()){
   await p.el('pdf-upload').onchange({target:{files:[new File(['%PDF-fixture'],'routine.pdf',{type:'application/pdf'})],value:'routine.pdf'}});
 }
 async function confirm(p,data=draft()){await upload(p,data);p.el('pdf-confirm').onclick();}
-module.exports={page,descendants,draft,upload,confirm};
+module.exports={page,descendants,draft,upload,confirm,executePageScript};
